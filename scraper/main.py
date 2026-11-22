@@ -174,17 +174,24 @@ def main() -> int:
             log.exception("❌ Falha no enriquecimento alvo único (%s)", target)
             return 1
 
+    # Falha no CSV não impede o enriquecimento: a fila de pendentes vem do OLANCE e os
+    # imóveis já cadastrados continuam precisando de atualização. O run ainda sai com
+    # código 1 no fim, pra falha do CSV continuar aparecendo no GitHub Actions.
+    csv_ok = True
     try:
         import_csv(client, cfg.headless)
     except Exception:  # noqa: BLE001
-        log.exception("❌ Falha na importação do CSV")
-        # Sem CSV não há o que enriquecer de novo; aborta
-        return 1
+        log.exception("❌ Falha na importação do CSV — seguindo para o enriquecimento")
+        csv_ok = False
 
     try:
         enrich_details(client, cfg)
     except Exception:  # noqa: BLE001
         log.exception("❌ Falha no enriquecimento")
+        return 1
+
+    if not csv_ok:
+        log.warning("⚠️ Enriquecimento concluído, mas a importação do CSV falhou.")
         return 1
 
     log.info("🏁 Concluído com sucesso.")
