@@ -175,8 +175,9 @@ def main() -> int:
             return 1
 
     # Falha no CSV não impede o enriquecimento: a fila de pendentes vem do OLANCE e os
-    # imóveis já cadastrados continuam precisando de atualização. O run ainda sai com
-    # código 1 no fim, pra falha do CSV continuar aparecendo no GitHub Actions.
+    # imóveis já cadastrados continuam precisando de atualização. Se o enriquecimento der
+    # certo, o run termina verde com um aviso (amarelo) no GitHub Actions — a Caixa
+    # costuma ficar instável no download do CSV e isso não é falha do scraper.
     csv_ok = True
     try:
         import_csv(client, cfg.headless)
@@ -192,7 +193,8 @@ def main() -> int:
 
     if not csv_ok:
         log.warning("⚠️ Enriquecimento concluído, mas a importação do CSV falhou.")
-        return 1
+        print("::warning title=CSV da Caixa::Download do CSV falhou neste run; o enriquecimento rodou normalmente.", flush=True)
+        return 0
 
     log.info("🏁 Concluído com sucesso.")
     return 0

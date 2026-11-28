@@ -43,18 +43,46 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      # O navegador fica em cache: baixar a cada run consulta a API do GitHub sem token
+      # e às vezes leva "403 rate limit exceeded" — sem navegador o run inteiro se perde.
+      - name: Versão do Camoufox
+        id: camoufox-version
+        run: echo "version=$(python -c 'import importlib.metadata as m; print(m.version("camoufox"))')" >> "$GITHUB_OUTPUT"
+
+      - name: Restaurar navegador do cache
+        id: camoufox-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/camoufox
+          key: camoufox-${{ runner.os }}-${{ steps.camoufox-version.outputs.version }}
+
       - name: Baixar Camoufox (Firefox stealth)
+        if: steps.camoufox-cache.outputs.cache-hit != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set +e
-          # O navegador baixa primeiro; a base GeoIP (servidor de terceiros P3TERX) às vezes dá 500.
-          # Não usamos geoip em runtime, então retentamos e toleramos a falha do MMDB.
+          # A base GeoIP (servidor de terceiros P3TERX) às vezes dá 500 depois do navegador já
+          # baixado — não usamos geoip em runtime, então o que importa é o navegador existir.
           for attempt in 1 2 3; do
-            python -m camoufox fetch && { echo "Camoufox OK na tentativa $attempt"; exit 0; }
-            echo "::warning::Tentativa $attempt do fetch falhou (provavelmente MMDB geoip). Retry em 20s..."
-            sleep 20
+            python -m camoufox fetch && break
+            echo "::warning::Tentativa $attempt do fetch do Camoufox falhou. Retry em 30s..."
+            sleep 30
           done
-          echo "::warning::MMDB geoip indisponível após 3 tentativas — seguindo (geoip não é usado em runtime)."
-          exit 0
+          if [ -z "$(ls -A ~/.cache/camoufox 2>/dev/null)" ]; then
+            echo "::error::Navegador Camoufox não foi baixado (rate limit da API do GitHub?). Run abortado."
+            exit 1
+          fi
+          echo "Camoufox instalado."
+
+      - name: Salvar navegador no cache
+        if: steps.camoufox-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/camoufox
+          key: camoufox-${{ runner.os }}-${{ steps.camoufox-version.outputs.version }}
 
       - name: Rodar scraper
         env:
