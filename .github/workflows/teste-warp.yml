@@ -1,0 +1,82 @@
+name: Teste Cloudflare WARP
+
+# Teste manual: o firewall Azion da Caixa bloqueia (403) os IPs do GitHub desde 28/11/2026.
+# Compara a mesma página com e sem o Cloudflare WARP (grátis) — se com WARP abrir, dá pra
+# usar no scrape.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      numero:
+        description: 'Imóvel para o teste completo com o scraper (vazio = só os testes de curl)'
+        required: false
+        default: '8787718221420'
+
+jobs:
+  warp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      UA: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:135.0) Gecko/20100101 Firefox/135.0'
+      DETALHE: 'https://venda-imoveis.caixa.gov.br/sistema/detalhe-imovel.asp?hdnOrigem=index&hdnimovel=8787718221420'
+      BUSCA: 'https://venda-imoveis.caixa.gov.br/sistema/busca-imovel.asp'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Testa a Caixa (função)
+        run: |
+          cat > /tmp/testa.sh <<'EOF'
+          #!/usr/bin/env bash
+          rotulo="$1"
+          curl -s https://www.cloudflare.com/cdn-cgi/trace | grep -E '^(ip|colo|warp)=' | tr '\n' ' '; echo
+          for url in "$DETALHE" "$BUSCA"; do
+            code=$(curl -s -L -A "$UA" -o /tmp/p.html -w '%{http_code}' --max-time 40 "$url")
+            if grep -qi 'azion' /tmp/p.html; then r='BLOQUEADO (Azion 403)'
+            elif grep -qi 'radware\|captcha' /tmp/p.html; then r='desafio Radware (normal, o navegador resolve)'
+            elif grep -qi 'avalia\|im.veis' /tmp/p.html; then r='OK (conteúdo da Caixa)'
+            else r="desconhecido ($(head -c 120 /tmp/p.html | tr '\n' ' '))"; fi
+            echo "[$rotulo] HTTP $code — $r — $url"
+            echo "- **$rotulo** · HTTP $code · $r · \`${url##*/}\`" >> "$GITHUB_STEP_SUMMARY"
+          done
+          EOF
+          chmod +x /tmp/testa.sh
+
+      - name: Sem WARP
+        run: /tmp/testa.sh 'sem WARP'
+
+      - name: Instalar e conectar WARP
+        run: |
+          curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
+          sudo apt-get update -q && sudo apt-get install -y -q cloudflare-warp
+          sleep 3
+          warp-cli --accept-tos registration new
+          warp-cli --accept-tos connect
+          for i in $(seq 1 30); do
+            curl -s https://www.cloudflare.com/cdn-cgi/trace | grep -q 'warp=on' && break
+            sleep 2
+          done
+          warp-cli --accept-tos status
+
+      - name: Com WARP
+        run: /tmp/testa.sh 'com WARP'
+
+      - name: Setup Python
+        if: inputs.numero != ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Scraper completo com WARP (1 imóvel)
+        if: inputs.numero != ''
+        continue-on-error: true
+        env:
+          OLANCE_URL: ${{ secrets.OLANCE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          GITHUB_TOKEN: ${{ github.token }}
+          HEADLESS: 'true'
+          TARGET_NUMERO: ${{ inputs.numero }}
+        run: |
+          pip install -q -r requirements.txt
+          python -m camoufox fetch || python -m camoufox fetch
+          xvfb-run -a python -m scraper.main 2>&1 | tee /tmp/scraper.log
+          echo "- **scraper com WARP:** $(grep -E 'enriquecido|bloqueado|removido|sem preço' /tmp/scraper.log | tail -1 | cut -c1-200)" >> "$GITHUB_STEP_SUMMARY"
