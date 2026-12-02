@@ -251,4 +251,13 @@ def scrape_detail(page, numero: str) -> dict | None:
     data["editalUrl"] = _extract_edital_url(page)
     data["loteamento"] = _extract_loteamento(page)
     log.info("[%s] %s", numero, _checklist(data))
+    if data.get("primeiroLeilaoPreco") is None and data.get("segundoLeilaoPreco") is None:
+        # Diagnóstico: página sem preço nenhum (ex.: "Error Details" em imóvel em campanha).
+        try:
+            log.warning(
+                "[%s] sem preço — url=%s title=%r texto=%r",
+                numero, page.url, page.title(), re.sub(r"\s+", " ", text)[:1500],
+            )
+        except Exception:  # noqa: BLE001
+            pass
     return data
