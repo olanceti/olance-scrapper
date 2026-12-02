@@ -92,6 +92,11 @@ def is_blocked(text: str) -> bool:
     lowered = text.lower()
     if "bot manager" in lowered or "captcha" in lowered:
         return True
+    # Firewall Azion na frente do site (desde 28/11/2026): "Forbidden Error Details … Your IP …
+    # Status Code 403". A tela cita a URL pedida (venda-imoveis…), então o teste de "venda"
+    # abaixo não pegava — e o título "Error Details" virava o `loteamento` do imóvel.
+    if "error details" in lowered and ("status code" in lowered or "your ip" in lowered or "forbidden" in lowered):
+        return True
     return "leil" not in lowered and "venda" not in lowered
 
 
